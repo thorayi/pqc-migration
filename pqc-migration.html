@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Post-Quantum Cryptography (PQC) Migration Guide</title>
+
+<style>
+    body {
+        font-family: Arial, Helvetica, sans-serif;
+        line-height: 1.6;
+        margin: 0;
+        padding: 0;
+        background: #f5f7fa;
+        color: #333;
+    }
+
+    header {
+        background: #0f4c81;
+        color: white;
+        padding: 30px;
+        text-align: center;
+    }
+
+    .container {
+        max-width: 1200px;
+        margin: auto;
+        padding: 20px;
+    }
+
+    .card {
+        background: white;
+        padding: 25px;
+        margin-bottom: 20px;
+        border-radius: 10px;
+        box-shadow: 0 2px 8px rgba(0,0,0,.08);
+    }
+
+    h1, h2, h3 {
+        color: #0f4c81;
+    }
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 15px;
+    }
+
+    table th {
+        background: #0f4c81;
+        color: white;
+    }
+
+    table th,
+    table td {
+        border: 1px solid #ddd;
+        padding: 10px;
+        text-align: left;
+    }
+
+    .good {
+        background-color: #e8f5e9;
+        padding: 10px;
+        border-left: 4px solid #2e7d32;
+    }
+
+    .warning {
+        background-color: #fff8e1;
+        padding: 10px;
+        border-left: 4px solid #f57c00;
+    }
+
+    .bad {
+        background-color: #ffebee;
+        padding: 10px;
+        border-left: 4px solid #c62828;
+    }
+
+    code {
+        background: #f1f1f1;
+        padding: 2px 5px;
+        border-radius: 4px;
+    }
+
+    .architecture {
+        background: #f8fbff;
+        border: 1px solid #dbe8f5;
+        padding: 15px;
+        margin-top: 10px;
+        font-family: Consolas, monospace;
+        white-space: pre-wrap;
+    }
+
+    footer {
+        text-align: center;
+        padding: 20px;
+        background: #0f4c81;
+        color: white;
+        margin-top: 30px;
+    }
+</style>
+</head>
+
+<body>
+
+<header>
+    <h1>Post-Quantum Cryptography (PQC)</h1>
+    <p>Understanding PQC, Migration Strategy, and Application Impact</p>
+</header>
+
+<div class="container">
+
+<div class="card">
+    <h2>1. What is Post-Quantum Cryptography?</h2>
+
+    <p>
+        Post-Quantum Cryptography (PQC) refers to cryptographic algorithms
+        designed to remain secure even when large-scale quantum computers become available.
+    </p>
+
+    <p>
+        Today's Internet security depends heavily on RSA and Elliptic Curve Cryptography (ECC).
+        A sufficiently powerful quantum computer running Shor's Algorithm could break these systems.
+    </p>
+
+    <h3>Traditional Cryptography at Risk</h3>
+
+    <ul>
+        <li>RSA</li>
+        <li>Diffie-Hellman (DH)</li>
+        <li>Elliptic Curve Diffie-Hellman (ECDH)</li>
+        <li>Elliptic Curve Digital Signatures (ECDSA)</li>
+    </ul>
+
+    <h3>Quantum-Safe Algorithms</h3>
+
+    <table>
+        <tr>
+            <th>Purpose</th>
+            <th>Current Algorithm</th>
+            <th>PQC Algorithm</th>
+        </tr>
+        <tr>
+            <td>Key Exchange</td>
+            <td>RSA, ECDH</td>
+            <td>ML-KEM (Kyber)</td>
+        </tr>
+        <tr>
+            <td>Digital Signatures</td>
+            <td>RSA, ECDSA</td>
+            <td>ML-DSA (Dilithium)</td>
+        </tr>
+    </table>
+</div>
+
+<div class="card">
+    <h2>2. Why PQC Matters</h2>
+
+    <div class="warning">
+        <strong>Harvest Now, Decrypt Later (HNDL)</strong><br>
+        Attackers can capture encrypted data today and decrypt it years later
+        when quantum computing becomes practical.
+    </div>
+
+    <h3>Data Most at Risk</h3>
+
+    <ul>
+        <li>Government records</li>
+        <li>Healthcare information</li>
+        <li>Financial information</li>
+        <li>Trade secrets</li>
+        <li>Intellectual property</li>
+        <li>Long-term confidential data</li>
+    </ul>
+</div>
+
+<div class="card">
+    <h2>3. What Does Migrating to PQC Mean?</h2>
+
+    <p>
+        PQC migration means replacing or augmenting vulnerable cryptographic
+        algorithms throughout the technology stack.
+    </p>
+
+    <h3>Areas Typically Affected</h3>
+
+    <ul>
+        <li>TLS / HTTPS</li>
+        <li>PKI and Certificates</li>
+        <li>VPN Infrastructure</li>
+        <li>SSH</li>
+        <li>Secure Messaging</li>
+        <li>Database Encryption</li>
+        <li>File Encryption Systems</li>
+        <li>Authentication Systems</li>
+    </ul>
+</div>
+
+<div class="card">
+    <h2>4. Current vs Future TLS Architecture</h2>
+
+    <h3>Today's TLS</h3>
+
+    <div class="architecture">
+Browser
+  |
+  | TLS Handshake
+  | ECDHE + RSA/ECDSA
+  |
+Server
+    </div>
+
+    <h3>PQC-Based TLS</h3>
+
+    <div class="architecture">
+Browser
+  |
+  | TLS Handshake
+  | ML-KEM + PQC Signatures
+  |
+Server
+    </div>
+
+</div>
+
+<div class="card">
+    <h2>5. Will Applications Require Code Changes?</h2>
+
+    <h3>Short Answer</h3>
+
+    <div class="warning">
+        It depends on how your application currently uses cryptography.
+    </div>
+
+    <table>
+        <tr>
+            <th>Application Type</th>
+            <th>Expected Code Changes</th>
+        </tr>
+        <tr>
+            <td>Standard HTTPS Web Apps</td>
+            <td>Little or None</td>
+        </tr>
+        <tr>
+            <td>Applications Using RSA APIs Directly</td>
+            <td>Moderate</td>
+        </tr>
+        <tr>
+            <td>Custom Security Protocols</td>
+            <td>Significant</td>
+        </tr>
+        <tr>
+            <td>Embedded Devices / IoT</td>
+            <td>Major</td>
+        </tr>
+        <tr>
+            <td>VPN & PKI Infrastructure</td>
+            <td>Infrastructure Updates</td>
+        </tr>
+    </table>
+</div>
+
+<div class="card">
+    <h2>6. Scenario 1: Standard Web Applications</h2>
+
+    <p>
+        Example:
+    </p>
+
+    <div class="architecture">
+React Application
+      |
+   HTTPS
+      |
+Java/.NET API
+    </div>
+
+    <div class="good">
+        Usually NO application code changes are required.
+    </div>
+
+    <p>
+        In many cases:
+    </p>
+
+    <ul>
+        <li>Upgrade OpenSSL</li>
+        <li>Upgrade Java Runtime</li>
+        <li>Upgrade .NET Runtime</li>
+        <li>Upgrade Web Servers</li>
+        <li>Enable PQC-capable TLS</li>
+    </ul>
+</div>
+
+<div class="card">
+    <h2>7. Scenario 2: Applications Using Crypto APIs Directly</h2>
+
+    <p>Example code:</p>
+
+<pre>
+RSA.Create()
+
+KeyPairGenerator.getInstance("RSA")
+
+ECDSA.Sign()
+</pre>
+
+    <div class="warning">
+        Direct cryptographic implementations usually require modifications.
+    </div>
+
+    <h3>Potential Changes</h3>
+
+    <ul>
+        <li>Replace RSA/ECC key generation</li>
+        <li>Implement PQC signing algorithms</li>
+        <li>Support larger key sizes</li>
+        <li>Update certificate validation</li>
+        <li>Update key storage formats</li>
+    </ul>
+</div>
+
+<div class="card">
+    <h2>8. Scenario 3: Custom Authentication Protocols</h2>
+
+    <div class="architecture">
+Client
+   |
+ RSA Key Exchange
+   |
+Server
+    </div>
+
+    <p>
+        Custom protocols often require redesign because the cryptographic
+        assumptions have changed.
+    </p>
+
+    <div class="bad">
+        Applications implementing proprietary crypto are among the most
+        difficult systems to migrate.
+    </div>
+</div>
+
+<div class="card">
+    <h2>9. Server Side Impact</h2>
+
+    <h3>Infrastructure Components That May Require Updates</h3>
+
+    <ul>
+        <li>OpenSSL</li>
+        <li>NGINX</li>
+        <li>Apache HTTP Server</li>
+        <li>IIS</li>
+        <li>Envoy</li>
+        <li>HAProxy</li>
+        <li>Certificate Authorities</li>
+        <li>Internal PKI</li>
+    </ul>
+</div>
+
+<div class="card">
+    <h2>10. Client Side Impact</h2>
+
+    <p>
+        Client applications may require updates if they:
+    </p>
+
+    <ul>
+        <li>Generate RSA keys directly</li>
+        <li>Use ECDH/ECDSA directly</li>
+        <li>Perform certificate validation manually</li>
+        <li>Contain embedded certificates</li>
+        <li>Implement custom TLS stacks</li>
+    </ul>
+
+    <div class="warning">
+        Mobile apps, embedded systems, and IoT devices frequently require
+        the most effort during PQC migration.
+    </div>
+</div>
+
+<div class="card">
+    <h2>11. Hybrid Cryptography Strategy</h2>
+
+    <p>
+        Most organizations are adopting hybrid cryptography before moving
+        to fully quantum-safe systems.
+    </p>
+
+    <div class="architecture">
+TLS Handshake
+
+ECDHE
+ +
+ML-KEM
+
+Protection exists if either algorithm remains secure.
+    </div>
+
+    <div class="good">
+        Hybrid deployments reduce migration risk and improve interoperability.
+    </div>
+</div>
+
+<div class="card">
+    <h2>12. Recommended Enterprise Migration Plan</h2>
+
+    <h3>Phase 1 – Cryptographic Inventory</h3>
+    <ul>
+        <li>Discover RSA usage</li>
+        <li>Discover ECC usage</li>
+        <li>Inventory certificates</li>
+        <li>Identify custom cryptography</li>
+    </ul>
+
+    <h3>Phase 2 – Cryptographic Agility</h3>
+
+<pre>
+Bad:
+if (algorithm == "RSA")
+
+Good:
+provider.sign(data)
+</pre>
+
+    <h3>Phase 3 – Hybrid Deployment</h3>
+    <ul>
+        <li>Hybrid TLS</li>
+        <li>Hybrid Certificates</li>
+        <li>PQC-ready libraries</li>
+    </ul>
+
+    <h3>Phase 4 – Full Migration</h3>
+    <ul>
+        <li>PQC certificates</li>
+        <li>PQC VPNs</li>
+        <li>PQC authentication</li>
+        <li>PQC key exchange</li>
+    </ul>
+
+</div>
+
+<div class="card">
+    <h2>Key Takeaways</h2>
+
+    <ul>
+        <li>Quantum computers threaten RSA and ECC.</li>
+        <li>PQC introduces quantum-resistant algorithms such as ML-KEM and ML-DSA.</li>
+        <li>Most standard web applications will require minimal code changes.</li>
+        <li>Applications using custom cryptography often require significant modifications.</li>
+        <li>Infrastructure upgrades are usually the first migration step.</li>
+        <li>Hybrid cryptography is the preferred enterprise migration path.</li>
+    </ul>
+</div>
+
+</div>
+
+<footer>
+    Post-Quantum Cryptography (PQC) Migration Reference Guide
+</footer>
+
+</body>
+</html>
