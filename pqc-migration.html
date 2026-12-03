@@ -265,6 +265,16 @@
         <li><a href="#troubleshooting">Troubleshooting</a></li>
         <li><a href="#plan">Enterprise migration plan</a></li>
         <li><a href="#checklists">Checklists</a></li>
+        <li><a href="#faq">FAQ</a>
+            <ol>
+                <li><a href="#faq-keys">Keys &amp; certificates</a></li>
+                <li><a href="#faq-handshake">TLS handshake example</a></li>
+                <li><a href="#faq-clients">Client agents (Node, Python&hellip;)</a></li>
+                <li><a href="#faq-apps">Apps &amp; code changes</a></li>
+                <li><a href="#faq-enforce">Enforcing &amp; verifying PQC</a></li>
+                <li><a href="#faq-other">Other questions</a></li>
+            </ol>
+        </li>
         <li><a href="#takeaways">Key takeaways</a></li>
         <li><a href="#references">References</a></li>
     </ol>
@@ -411,6 +421,7 @@ then you are already late.</div>
                 <li>Replace RSA-OAEP key wrap with ML-KEM + AES-GCM (<a href="#s3">S3</a>)</li>
                 <li>Introduce algorithm-agnostic crypto interfaces (<a href="#agility">&sect;9</a>)</li>
                 <li>Widen DB columns / message fields for larger keys &amp; signatures</li>
+                <li>Read <a href="#faq-apps">FAQ Q10</a>: most Node/Python/React apps need no code change</li>
             </ul>
         </div>
     </div>
@@ -699,6 +710,7 @@ openssl pkcs12 -export -inkey server.key -in server.crt -certfile rootca.crt \
     </div>
 
     <h3>6.5 Test hybrid / PQC TLS</h3>
+    <p>A full, annotated <code>s_client</code> handshake capture with measured sizes is in <a href="#faq-handshake">FAQ Q6</a>; enforcement patterns are in <a href="#faq-enforce">FAQ Q13&ndash;Q15</a>.</p>
 <div class="codeblock"><span class="lang">bash</span><pre><code><span class="c"># Local test server: ML-DSA certificate + hybrid key exchange</span>
 openssl s_server -accept 8443 -cert server.crt -key server.key \
   -groups X25519MLKEM768:X25519 -www
@@ -1691,6 +1703,360 @@ provider.sign(data)</code></pre></div>
             </ul>
         </div>
     </div>
+</section>
+
+<!-- ============================================================ 14 FAQ -->
+<section class="card" id="faq">
+    <h2>14. Frequently Asked Questions</h2>
+    <p>Short, practical answers. Each one links to the detailed section.</p>
+
+    <h3 id="faq-keys">Keys &amp; Certificates</h3>
+
+    <h4>Q1. Which OpenSSL commands do I actually use to generate PQC keys?</h4>
+    <p>Use OpenSSL 3.5+ and <code>openssl genpkey</code>. You need key pairs only for <strong>certificates/signing</strong> (ML-DSA, SLH-DSA) and <strong>application-level encryption</strong> (ML-KEM). TLS key exchange keys are ephemeral, so you never generate them (see Q2).</p>
+    <div class="table-wrap">
+    <table>
+        <tr><th>Need</th><th>Algorithm</th><th>Command</th></tr>
+        <tr><td>TLS server / client certificate (private PKI)</td><td>ML-DSA-65</td><td><code>openssl genpkey -algorithm ML-DSA-65 -out server.key</code></td></tr>
+        <tr><td>Root / long-lived CA, CNSA 2.0</td><td>ML-DSA-87</td><td><code>openssl genpkey -algorithm ML-DSA-87 -out rootca.key</code></td></tr>
+        <tr><td>Firmware / ultra-conservative signing</td><td>SLH-DSA</td><td><code>openssl genpkey -algorithm SLH-DSA-SHA2-128s -out fw.key</code></td></tr>
+        <tr><td>Encrypt data / wrap keys for a recipient</td><td>ML-KEM-768</td><td><code>openssl genpkey -algorithm ML-KEM-768 -out kem.key</code></td></tr>
+        <tr><td>CNSA 2.0 key encapsulation</td><td>ML-KEM-1024</td><td><code>openssl genpkey -algorithm ML-KEM-1024 -out kem1024.key</code></td></tr>
+        <tr><td>Public TLS certificate (public CA)</td><td>ECDSA P-256 (still classical)</td><td><code>openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out www.key</code></td></tr>
+    </table>
+    </div>
+<div class="codeblock"><span class="lang">bash</span><pre><code><span class="c"># --- The complete practical set (all tested on OpenSSL 3.6.2) ---</span>
+
+<span class="c"># 1. Private keys (optionally encrypted at rest with -aes-256-cbc -pass ...)</span>
+openssl genpkey -algorithm ML-DSA-65  -out server.key
+openssl genpkey -algorithm ML-KEM-768 -out kem.key
+openssl genpkey -algorithm ML-DSA-65  -out server-enc.key -aes-256-cbc -pass env:KEY_PASS
+
+<span class="c"># 2. Public keys</span>
+openssl pkey -in server.key -pubout -out server.pub
+openssl pkey -in kem.key    -pubout -out kem.pub
+
+<span class="c"># 3. Inspect</span>
+openssl pkey -in server.key -noout -text | head -5        <span class="c"># "ML-DSA-65 Private-Key:"</span>
+
+<span class="c"># 4. CSR for a private CA (one step: key + CSR)</span>
+openssl req -new -newkey ML-DSA-65 -nodes -keyout api.key -out api.csr \
+  -subj "/CN=api.internal.example.com" \
+  -addext "subjectAltName=DNS:api.internal.example.com"
+
+<span class="c"># 5. Self-signed cert for dev/test</span>
+openssl req -x509 -newkey ML-DSA-65 -nodes -keyout dev.key -out dev.crt -days 30 \
+  -subj "/CN=localhost" -addext "subjectAltName=DNS:localhost"
+
+<span class="c"># 6. Compact "seed-only" key format (smaller; required by pyca/cryptography)</span>
+openssl pkey -in server.key -out server-seed.key -provparam ml-dsa.output_formats=seed-only
+openssl pkey -in kem.key    -out kem-seed.key    -provparam ml-kem.output_formats=seed-only</code></pre></div>
+    <p>Full CA &rarr; server certificate chain: <a href="#openssl">&sect;6.4</a>. Encryption with ML-KEM keys: <a href="#openssl">&sect;6.2 / 6.6</a>.</p>
+
+    <h4>Q2. Do we need new certificates or keys to "turn on" PQC for HTTPS?</h4>
+    <div class="good"><strong>No.</strong> The urgent part of the migration, <strong>hybrid key exchange (X25519MLKEM768)</strong>, uses <em>ephemeral</em> keys that the TLS library creates for each handshake. Your existing RSA/ECDSA certificates, CAs, ACME/cert-manager automation and renewal processes stay exactly the same. You only upgrade the TLS library (OpenSSL 3.5+) and, if needed, the group list.</div>
+    <p>PQC certificates (ML-DSA) are a <em>later, separate</em> step that protects <em>authentication</em>. Today you can only use them in private PKI where you control every client (<a href="#s2">S2</a>). No browser trusts ML-DSA certificates from the public Web PKI yet.</p>
+
+    <h4>Q3. Which algorithm and security level should we choose?</h4>
+    <ul>
+        <li><strong>TLS key exchange:</strong> <code>X25519MLKEM768</code>. Use <code>SecP256r1MLKEM768</code> / <code>SecP384r1MLKEM1024</code> if your policy requires NIST curves (FIPS / CNSA 2.0).</li>
+        <li><strong>Encryption / key wrapping:</strong> ML-KEM-768, or ML-KEM-1024 for CNSA 2.0 or very long-lived secrets.</li>
+        <li><strong>Signatures and certificates:</strong> ML-DSA-65 by default; ML-DSA-87 for roots and CNSA 2.0; SLH-DSA or LMS/XMSS for firmware.</li>
+        <li><strong>Symmetric:</strong> AES-256-GCM and SHA-384 or stronger.</li>
+    </ul>
+
+    <h4>Q4. Can we get a publicly trusted PQC certificate for our website?</h4>
+    <p>Not yet. Public CAs and browsers have not enabled ML-DSA in the Web PKI. Keep ECDSA P-256 (preferred, smaller) or RSA-2048+ certificates from your public CA, and enable hybrid key exchange now. Watch the CA/Browser Forum and browser announcements (including Merkle Tree Certificates and similar proposals that address PQ certificate size).</p>
+
+    <h4>Q5. Do our mTLS client certificates need to change?</h4>
+    <p>Not for hybrid key exchange, which also protects the confidentiality of mTLS sessions. Move client certificates to ML-DSA only when both the server-side verifier and every client stack can handle it (OpenSSL 3.5+, JDK 24+, .NET 10, Bouncy Castle). Go's standard library cannot parse ML-DSA certificates yet.</p>
+
+    <h3 id="faq-handshake">TLS Handshake</h3>
+
+    <h4>Q6. What does a PQC TLS handshake look like with <code>openssl s_client</code>?</h4>
+    <p>Below is real output, captured against a test server that uses an ML-DSA-65 certificate and accepts only <code>X25519MLKEM768</code>. The base64 certificate body is trimmed.</p>
+<div class="codeblock"><span class="lang">bash</span><pre><code><span class="c"># Server (test only): ML-DSA cert, PQ-only key exchange</span>
+openssl s_server -accept 8443 -cert server.crt -key server.key -groups X25519MLKEM768 -www
+
+<span class="c"># Client</span>
+openssl s_client -connect localhost:8443 -servername localhost -CAfile rootca.crt &lt;/dev/null</code></pre></div>
+<div class="codeblock"><span class="lang">output</span><pre><code>Connecting to ::1
+depth=1 CN=PQC Test Root CA
+verify return:1
+depth=0 CN=localhost
+verify return:1
+CONNECTED(00000005)
+---
+Certificate chain
+ 0 s:CN=localhost
+   i:CN=PQC Test Root CA
+   a:PKEY: ML-DSA-65, 15616 (bit); sigalg: ML-DSA-65      <span class="c">&lt;-- PQ certificate key + CA signature</span>
+   v:NotBefore: Dec  3 15:32:28 2026 GMT; NotAfter: Dec  3 15:32:28 2027 GMT
+---
+Server certificate
+-----BEGIN CERTIFICATE-----
+   ... (~7 KB of base64 trimmed) ...
+-----END CERTIFICATE-----
+subject=CN=localhost
+issuer=CN=PQC Test Root CA
+---
+No client certificate CA names sent
+Peer signature type: mldsa65                              <span class="c">&lt;-- handshake signed with ML-DSA (authentication)</span>
+Negotiated TLS1.3 group: X25519MLKEM768                   <span class="c">&lt;-- hybrid PQ key exchange (confidentiality)</span>
+---
+SSL handshake has read 10269 bytes and written 1620 bytes <span class="c">&lt;-- larger than classical</span>
+Verification: OK
+---
+New, TLSv1.3, Cipher is TLS_AES_256_GCM_SHA384
+Protocol: TLSv1.3
+Server public key is 15616 bit
+...
+Verify return code: 0 (ok)</code></pre></div>
+
+    <p><strong>How to read it:</strong></p>
+    <div class="table-wrap">
+    <table>
+        <tr><th>Line</th><th>Meaning</th><th>PQ value</th><th>Classical value</th></tr>
+        <tr><td><code>Negotiated TLS1.3 group</code></td><td>Key exchange, which protects against Harvest-Now-Decrypt-Later</td><td><code>X25519MLKEM768</code>, <code>SecP256r1MLKEM768</code>, <code>SecP384r1MLKEM1024</code>, <code>MLKEM768</code></td><td><code>X25519</code>, <code>secp256r1</code> (or line missing on old OpenSSL)</td></tr>
+        <tr><td><code>Peer signature type</code></td><td>Server authentication</td><td><code>mldsa44/65/87</code></td><td><code>ecdsa_secp256r1_sha256</code>, <code>rsa_pss_rsae_sha256</code></td></tr>
+        <tr><td><code>a:PKEY ... sigalg</code></td><td>Certificate key type and issuer's signature</td><td><code>ML-DSA-65</code></td><td><code>id-ecPublicKey</code>, <code>rsaEncryption</code></td></tr>
+        <tr><td><code>Protocol</code></td><td>Must be TLS 1.3 for hybrid groups</td><td><code>TLSv1.3</code></td><td><code>TLSv1.2</code> means no PQ</td></tr>
+    </table>
+    </div>
+
+    <p><strong>Measured handshake sizes</strong> (OpenSSL 3.6.2, same server, ECDSA P-256 certificate):</p>
+    <div class="table-wrap">
+    <table>
+        <tr><th>Key exchange</th><th>Client sent</th><th>Client received</th></tr>
+        <tr><td><code>X25519</code> (classical)</td><td>368 bytes</td><td>801 bytes</td></tr>
+        <tr><td><code>X25519MLKEM768</code> (hybrid)</td><td>1,546 bytes</td><td>1,867 bytes</td></tr>
+        <tr><td><code>X25519MLKEM768</code> + ML-DSA-65 cert chain</td><td>1,620 bytes</td><td>10,269 bytes</td></tr>
+    </table>
+    </div>
+    <p>Hybrid key exchange adds about 1.1 KB in each direction. ML-DSA certificates add roughly 8 KB more. This is why middlebox and MTU testing matter (<a href="#troubleshooting">&sect;11</a>).</p>
+
+    <h4>Q7. How do I quickly check whether a server (ours or a vendor's) supports PQC?</h4>
+<div class="codeblock"><span class="lang">bash</span><pre><code><span class="c"># One-liner: prints the PQ group, or nothing/handshake failure if the server is classical-only</span>
+openssl s_client -connect api.vendor.com:443 -servername api.vendor.com \
+  -groups X25519MLKEM768 &lt;/dev/null 2&gt;&amp;1 | grep -E "Negotiated TLS1.3 group|alert"
+
+<span class="c"># Fleet scan: see pq-scan.sh in section 8</span></code></pre></div>
+
+    <h3 id="faq-clients">Client Agents (Node.js, Python, Java, Go, .NET, curl)</h3>
+
+    <h4>Q8. How does this affect services and scripts that <em>make</em> HTTPS calls (Node, Python, etc.)?</h4>
+    <p>The TLS client in your runtime decides whether it <em>offers</em> a PQ key share. If the runtime is linked to a PQ-capable library, it offers hybrid by default and uses it whenever the server supports it, <strong>with no code change</strong>. If the runtime is older, it keeps working with classical key exchange, so nothing breaks. You just don't get PQ protection.</p>
+    <div class="table-wrap">
+    <table>
+        <tr><th>Client</th><th>Libraries affected (all inherit)</th><th>PQ by default when&hellip;</th><th>Not PQ when&hellip;</th></tr>
+        <tr><td><strong>Node.js</strong></td><td><code>https</code>, <code>fetch</code> (undici), axios, got, node-fetch, gRPC-js, DB drivers</td><td>Node 24.5+ (bundled OpenSSL 3.5). Check <code>node -p process.versions.openssl</code></td><td>Node 22/20 (OpenSSL 3.0), or code sets <code>ecdhCurve</code> to a classical list</td></tr>
+        <tr><td><strong>Python</strong></td><td><code>ssl</code>, <code>urllib</code>, requests/urllib3, httpx, aiohttp, boto3, psycopg</td><td>Interpreter linked to OpenSSL 3.5+. Check <code>ssl.OPENSSL_VERSION</code></td><td>Linked to OpenSSL 3.0&ndash;3.4 (e.g. Ubuntu 22.04/24.04 system Python), or code calls <code>set_ecdh_curve()</code></td></tr>
+        <tr><td><strong>Java</strong></td><td><code>HttpClient</code>, OkHttp, Apache HttpClient, Spring <code>RestClient</code>/<code>WebClient</code></td><td>JDK 27+, or Bouncy Castle JSSE installed (<a href="#s8">S8</a>)</td><td>JDK &le; 26 with the default SunJSSE</td></tr>
+        <tr><td><strong>Go</strong></td><td><code>net/http</code>, gRPC-Go, all <code>crypto/tls</code> users</td><td>Built with Go 1.24+</td><td>Built with older Go, or <code>CurvePreferences</code> set without the hybrid</td></tr>
+        <tr><td><strong>.NET</strong></td><td><code>HttpClient</code>, <code>SslStream</code></td><td>Linux with OpenSSL 3.5+; Windows/macOS depend on the OS TLS stack</td><td>Older OS crypto</td></tr>
+        <tr><td><strong>curl / wget / git</strong></td><td>Shell scripts, CI jobs</td><td>Linked to OpenSSL 3.5+, BoringSSL or AWS-LC (<code>curl -V</code>)</td><td>macOS system curl (LibreSSL), older distro builds</td></tr>
+        <tr><td><strong>Browsers</strong></td><td>React/Angular/Vue SPAs, any web page</td><td>Chrome/Edge 131+, Firefox 132+, Safari 26+</td><td>Older browsers (silent classical fallback)</td></tr>
+    </table>
+    </div>
+    <div class="info"><strong>Practical upshot:</strong> for client agents, PQC migration is a <strong>runtime / base-image upgrade</strong> (for example <code>node:24</code>, a Debian 13 or Alpine 3.22 based Python image), not a code change. Search your code for hard-coded curve lists (<code>ecdhCurve</code>, <code>set_ecdh_curve</code>, <code>CurvePreferences</code>, <code>jdk.tls.namedGroups</code>), because they silently disable hybrid.</div>
+
+    <h4>Q9. What happens when one side supports PQC and the other doesn't?</h4>
+    <ul>
+        <li><strong>New client, old server:</strong> the client offers <code>X25519MLKEM768</code> <em>and</em> <code>X25519</code> key shares; the server picks <code>X25519</code>. The connection works but is classical.</li>
+        <li><strong>Old client, new server:</strong> the client offers only classical groups; the server accepts one. The connection works but is classical.</li>
+        <li><strong>Mismatched preference:</strong> the server may send a HelloRetryRequest, which costs one extra round trip but still connects.</li>
+        <li><strong>Failure happens only if you enforce PQ-only</strong> on one side (Q13), or a middlebox drops the larger ClientHello.</li>
+    </ul>
+
+    <h3 id="faq-apps">Impact on Applications &amp; Code Changes</h3>
+
+    <h4>Q10. We have many Node.js/Python web apps and React clients. Do they all need code changes?</h4>
+    <div class="good"><strong>For the most part, no.</strong> For a typical estate (React SPAs + Node/Python APIs behind a load balancer or ingress), the migration is DevOps work: upgrade the TLS terminators, runtimes and base images. Application source code is usually untouched, and certificate provisioning does not change (Q2).</div>
+    <div class="table-wrap">
+    <table>
+        <tr><th>Component / pattern</th><th>Code change?</th><th>What to do</th></tr>
+        <tr><td><strong>React / Angular / Vue SPA</strong> (runs in the browser)</td><td class="yes">No</td><td>The browser does TLS. Enable hybrid on the CDN/LB/web server that serves the app and API. Users on current browsers get PQ automatically.</td></tr>
+        <tr><td>Node/Python API <strong>behind</strong> NGINX / ALB / ingress / Cloudflare (TLS terminated there)</td><td class="yes">No</td><td>Enable hybrid at the terminator (<a href="#s1">S1</a>, <a href="#s9">S9</a>). Optionally upgrade the runtime for outbound calls.</td></tr>
+        <tr><td>Node/Python app that <strong>terminates TLS itself</strong> (<code>https.createServer</code>, uvicorn/gunicorn <code>--ssl-*</code>)</td><td class="yes">No*</td><td>Upgrade to Node 24 / Python linked to OpenSSL 3.5. *Unless code pins <code>ecdhCurve</code> or <code>set_ecdh_curve</code>; remove or extend that.</td></tr>
+        <tr><td>Outbound HTTPS from apps (<code>fetch</code>, axios, requests, httpx)</td><td class="yes">No</td><td>Runtime / base-image upgrade (Q8).</td></tr>
+        <tr><td>Hard-coded TLS options (curve lists, <code>minVersion: 'TLSv1.2'</code> with <code>maxVersion</code> pinned)</td><td class="partial">Small</td><td>Add <code>X25519MLKEM768</code> first; allow TLS 1.3.</td></tr>
+        <tr><td>App uses RSA/ECC directly: <code>crypto.publicEncrypt</code>, <code>jsonwebtoken</code> RS256/ES256, PyJWT, <code>cryptography</code> RSA/EC, WebCrypto RSA-OAEP in React</td><td class="partial">Yes, targeted</td><td>Replace with ML-KEM / ML-DSA (<a href="#s3">S3</a>, <a href="#s4">S4</a>); widen storage; dual-algorithm transition.</td></tr>
+        <tr><td>React Native / Electron / mobile apps</td><td class="partial">Maybe</td><td>React Native uses the OS TLS stack (iOS 26: automatic; Android: depends on OkHttp/Conscrypt). Electron needs a release bundling Chromium 131+ (Electron 34+). Review certificate pinning.</td></tr>
+        <tr><td>Custom protocols, client-side E2E encryption</td><td class="no">Yes</td><td>Redesign (<a href="#s11">S11</a>).</td></tr>
+    </table>
+    </div>
+<div class="codeblock"><span class="lang">bash</span><pre><code><span class="c"># Find the code that WILL need changes in Node/Python/React repos</span>
+grep -rnE --include=*.{js,mjs,cjs,ts,tsx,jsx,py} \
+  "publicEncrypt|privateDecrypt|generateKeyPair(Sync)?\(['\"](rsa|ec)|createECDH|RS256|RS384|RS512|ES256|ES384|PS256|RSA-OAEP|ECDSA|ECDH|ecdhCurve|set_ecdh_curve|rsa\.generate_private_key|ec\.generate_private_key|subtle\.(generateKey|importKey)" \
+  --exclude-dir=node_modules --exclude-dir=.venv --exclude-dir=dist .</code></pre></div>
+
+    <h4>Q11. Who does what? DevOps tasks versus developer tasks</h4>
+    <div class="table-wrap">
+    <table>
+        <tr><th>DevOps / Platform (most of the work)</th><th>Developers (targeted)</th></tr>
+        <tr><td>
+            <ul>
+                <li>Upgrade base images to OpenSSL 3.5+ (Debian 13, Alpine 3.22, UBI 10)</li>
+                <li>Upgrade runtimes: <code>node:24</code>, Python with OpenSSL 3.5, JDK 25 (+BC) / 27</li>
+                <li>Enable hybrid groups on NGINX/ingress/LB/CDN</li>
+                <li>Keep existing certificate provisioning (ACME, cert-manager) unchanged</li>
+                <li>Log the negotiated group; build adoption dashboards</li>
+                <li>Test the middlebox path; SSH and VPN configs</li>
+                <li>Later: private PQ PKI for internal mTLS</li>
+            </ul>
+        </td><td>
+            <ul>
+                <li>Remove or extend hard-coded curve lists</li>
+                <li>Replace direct RSA/ECC usage (encryption, JWT, signatures)</li>
+                <li>Store the algorithm identifier with data; widen columns</li>
+                <li>Add optional PQ enforcement for sensitive routes (Q13)</li>
+                <li>Add tests against a PQ-only canary server (Q14)</li>
+                <li>Bump dependencies (<code>cryptography</code> 47+, Bouncy Castle 1.81+)</li>
+            </ul>
+        </td></tr>
+    </table>
+    </div>
+
+    <h4>Q12. Does hybrid TLS hurt performance?</h4>
+    <p>Barely. ML-KEM-768 runs at about 45&ndash;70k operations per second per core (measured with <code>openssl speed ML-KEM-768</code>), which is comparable to or faster than X25519. The cost is about 2.3 KB of extra handshake bytes. That is negligible on broadband, but measurable on very high connection-rate edges and constrained links. Session resumption and connection reuse (HTTP keep-alive, HTTP/2, HTTP/3) amortize it. ML-DSA verification is fast; signing is about 2,600 per second per core for ML-DSA-65, versus about 3,200 for RSA-2048.</p>
+
+    <h3 id="faq-enforce">Enforcing &amp; Verifying PQC</h3>
+
+    <h4>Q13. What changes are needed if we must <em>enforce</em> PQC?</h4>
+    <p>Enforcement means <strong>refusing classical-only key exchange</strong>. Do it at one or more of three layers. Expect clients older than the versions in <a href="#req-browsers">&sect;4.3</a> to fail, so measure adoption first (Q14) and roll out gradually.</p>
+
+    <p><strong>A. At the TLS terminator (all traffic on a listener).</strong> Offer only hybrid / ML-KEM groups:</p>
+<div class="codeblock"><span class="lang">nginx</span><pre><code><span class="c"># Strict listener (e.g. internal APIs or a dedicated hostname)</span>
+ssl_protocols  TLSv1.3;                                   <span class="c"># hybrid groups are TLS 1.3 only</span>
+ssl_ecdh_curve X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024;
+<span class="c"># Classical-only clients now fail with "handshake failure" (alert 40)</span></code></pre></div>
+<div class="codeblock"><span class="lang">bash</span><pre><code><span class="c"># OpenSSL-wide (every OpenSSL-linked process on the host or in the image)</span>
+<span class="c"># [system_default_sect] in openssl.cnf:</span>
+<span class="c">#   MinProtocol = TLSv1.3</span>
+<span class="c">#   Groups = X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024</span>
+
+<span class="c"># RHEL / Fedora: crypto-policies subpolicy that drops classical groups (custom module)</span></code></pre></div>
+
+    <p><strong>B. Per route in the application.</strong> Keep the listener open to legacy clients, but require PQ for sensitive endpoints. The proxy passes the negotiated group to the app in a header it controls:</p>
+<div class="codeblock"><span class="lang">nginx</span><pre><code>location /api/ {
+    proxy_set_header X-TLS-Group    $ssl_curve;      <span class="c"># overwrites any client-supplied value</span>
+    proxy_set_header X-TLS-Protocol $ssl_protocol;
+    proxy_pass http://app:3000;
+}
+<span class="c"># Check your access log first: depending on the NGINX/OpenSSL build, $ssl_curve</span>
+<span class="c"># reports hybrid groups by name (X25519MLKEM768) or by codepoint (0x11ec).</span></code></pre></div>
+<div class="codeblock"><span class="lang">javascript</span><pre><code>// Express middleware (Node.js) - trust the header ONLY from your proxy
+const PQ_GROUPS = new Set([
+  'X25519MLKEM768', 'SecP256r1MLKEM768', 'SecP384r1MLKEM1024', 'MLKEM768', 'MLKEM1024',
+  '0x11ec', '0x11eb', '0x11ed',                       // codepoint form
+]);
+
+export function requirePostQuantum(req, res, next) {
+  const group = (req.get('x-tls-group') || '').trim();
+  if (PQ_GROUPS.has(group)) return next();
+  res.set('X-PQ-Required', 'X25519MLKEM768');
+  return res.status(426).json({ error: 'post_quantum_tls_required', negotiated: group || 'unknown' });
+}
+
+app.use('/api/payments', requirePostQuantum);           // enforce where it matters
+app.use((req, _res, next) =&gt; { metrics.inc('tls_group', { group: req.get('x-tls-group') }); next(); });</code></pre></div>
+<div class="codeblock"><span class="lang">python</span><pre><code># FastAPI dependency (Python) - same header contract
+from fastapi import Depends, FastAPI, HTTPException, Request
+
+PQ_GROUPS = {"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024",
+             "MLKEM768", "MLKEM1024", "0x11ec", "0x11eb", "0x11ed"}
+
+def require_pq(request: Request) -&gt; None:
+    group = request.headers.get("x-tls-group", "")
+    if group not in PQ_GROUPS:
+        raise HTTPException(status_code=426, detail=f"post-quantum TLS required (got {group or 'unknown'})")
+
+app = FastAPI()
+
+@app.post("/api/payments", dependencies=[Depends(require_pq)])
+def create_payment(): ...</code></pre></div>
+
+    <p><strong>C. In client agents (outbound calls must be PQ).</strong> Restrict the groups the client offers:</p>
+<div class="codeblock"><span class="lang">javascript</span><pre><code>// Node.js 24+: process-wide default used by https, tls and (via tls.connect) fetch/undici and axios
+import tls from 'node:tls';
+tls.DEFAULT_ECDH_CURVE = 'X25519MLKEM768';            // set before any connection is made
+
+// ...or per agent
+import https from 'node:https';
+const pqAgent = new https.Agent({ ecdhCurve: 'X25519MLKEM768', minVersion: 'TLSv1.3' });
+await axios.get('https://partner.example.com/api', { httpsAgent: pqAgent });</code></pre></div>
+<div class="codeblock"><span class="lang">bash</span><pre><code><span class="c"># Python: no per-context group API in the stdlib ssl module (3.14), so use an OpenSSL config for the process.</span>
+<span class="c"># Tested: connections to classical-only servers fail with SSLV3_ALERT_HANDSHAKE_FAILURE.</span>
+cat &gt; /etc/myapp/pq-only.cnf &lt;&lt;'EOF2'
+openssl_conf = openssl_init
+[openssl_init]
+ssl_conf = ssl_sect
+[ssl_sect]
+system_default = system_default_sect
+[system_default_sect]
+MinProtocol = TLSv1.3
+Groups = X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024
+EOF2
+OPENSSL_CONF=/etc/myapp/pq-only.cnf python app.py        <span class="c"># or ENV OPENSSL_CONF=... in the Dockerfile</span>
+
+<span class="c"># Java (JDK 27+ or BCJSSE)</span>
+java -Djdk.tls.namedGroups=X25519MLKEM768 -jar app.jar
+<span class="c"># curl</span>
+curl --curves X25519MLKEM768 https://partner.example.com/</code></pre></div>
+<div class="codeblock"><span class="lang">go</span><pre><code>// Go 1.24+
+tr := &amp;http.Transport{TLSClientConfig: &amp;tls.Config{
+    MinVersion:       tls.VersionTLS13,
+    CurvePreferences: []tls.CurveID{tls.X25519MLKEM768}, // PQ only
+}}
+client := &amp;http.Client{Transport: tr}</code></pre></div>
+    <div class="warning"><strong>Before enforcing:</strong> (1) measure the share of PQ handshakes per hostname/route; (2) identify classical clients from logs (User-Agent + group); (3) announce minimum client versions; (4) enforce on internal and API hostnames first, browsers last; (5) keep a fast rollback (restore classical groups in the curve list).</div>
+
+    <h4>Q14. How do we <em>verify</em> PQC is actually in use?</h4>
+    <div class="table-wrap">
+    <table>
+        <tr><th>Question</th><th>Method</th></tr>
+        <tr><td>Does our server support it?</td><td><code>openssl s_client -groups X25519MLKEM768 ...</code> &rarr; <code>Negotiated TLS1.3 group: X25519MLKEM768</code> (Q7); fleet scan with <code>pq-scan.sh</code> (<a href="#inventory">&sect;8</a>); CI gate (<a href="#testing">&sect;10</a>)</td></tr>
+        <tr><td>What share of real traffic is PQ?</td><td>Log <code>$ssl_curve</code> in NGINX (<a href="#s1">S1</a>) or the LB/CDN TLS fields; chart PQ vs. classical by hostname and User-Agent</td></tr>
+        <tr><td>Is a specific browser using it?</td><td>DevTools &rarr; Security tab shows <code>X25519MLKEM768</code></td></tr>
+        <tr><td>Do our <strong>client agents</strong> (Node/Python/Java jobs) support it?</td><td>Point them at a <strong>PQ-only canary server</strong>. If the request succeeds, the client negotiated PQ. This is the most reliable test for runtimes that don't expose the negotiated group.</td></tr>
+        <tr><td>Go clients</td><td><code>resp.TLS.CurveID</code> (Go 1.25+) equals <code>tls.X25519MLKEM768</code></td></tr>
+        <tr><td>Java clients</td><td><code>-Djavax.net.debug=ssl:handshake</code> and look for the named group</td></tr>
+        <tr><td>SSH / VPN</td><td><code>ssh -v</code> &rarr; <code>kex: algorithm: mlkem768x25519-sha256</code>; <code>swanctl --list-sas</code></td></tr>
+    </table>
+    </div>
+<div class="codeblock"><span class="lang">bash</span><pre><code><span class="c"># PQ-only canary server (test environments): accepts ONLY hybrid key exchange</span>
+openssl s_server -accept 9443 -cert canary.crt -key canary.key -groups X25519MLKEM768 -tls1_3 -www
+
+<span class="c"># Probe each client stack against it (tested: Python 3.14 + OpenSSL 3.6 -&gt; 200)</span>
+python3 -c "import ssl,urllib.request as u; print(u.urlopen('https://canary:9443/', context=ssl.create_default_context(cafile='ca.crt')).status)"
+node -e "fetch('https://canary:9443/').then(r=&gt;console.log(r.status))"     <span class="c"># NODE_EXTRA_CA_CERTS=ca.crt</span>
+curl --cacert ca.crt https://canary:9443/ -o /dev/null -w "%{http_code}\n"
+<span class="c"># Success = this client stack negotiates PQ. "handshake failure" = it doesn't (yet).</span></code></pre></div>
+<div class="codeblock"><span class="lang">javascript</span><pre><code>// Jest/Vitest integration test: fail the build if the runtime regresses to classical-only TLS
+test('runtime negotiates post-quantum TLS', async () =&gt; {
+  const res = await fetch(process.env.PQ_CANARY_URL);   // canary accepts only X25519MLKEM768
+  expect(res.status).toBe(200);
+});</code></pre></div>
+
+    <h4>Q15. Will enforcing PQC break anything?</h4>
+    <p>Enforcement breaks any client that cannot negotiate a hybrid or ML-KEM group: browsers older than Chrome/Edge 131, Firefox 132 or Safari 26; Node &le; 22; Python linked to OpenSSL &lt; 3.5; JDK &le; 26 without Bouncy Castle; Go &lt; 1.24; monitoring probes; partner integrations; and TLS-inspecting proxies that re-originate connections with old libraries. That is why the recommended order is to <strong>enable</strong> PQ everywhere, then <strong>measure</strong>, then <strong>enforce</strong> selectively.</p>
+
+    <h3 id="faq-other">Other Common Questions</h3>
+
+    <h4>Q16. Is PQC compatible with FIPS 140-3?</h4>
+    <p>ML-KEM, ML-DSA and SLH-DSA are FIPS-approved algorithms (FIPS 203/204/205). Your <em>module</em> must be validated with them. Check the CMVP certificate of your OpenSSL FIPS provider, AWS-LC, BoringCrypto or HSM. Under FIPS, hybrids that pair ML-KEM with an approved curve (<code>SecP256r1MLKEM768</code>, <code>SecP384r1MLKEM1024</code>) are the conservative choice. <code>X25519MLKEM768</code> is also generally accepted because ML-KEM is the approved component.</p>
+
+    <h4>Q17. Do we need to re-encrypt data we already stored?</h4>
+    <p>Data encrypted with AES-256 is safe. Re-wrap only data keys that were wrapped or transported with RSA/ECC (<a href="#s3">S3</a>, <a href="#s5">S5</a>). Traffic that was <em>already captured</em> under classical TLS cannot be protected retroactively, which is the reason to enable hybrid key exchange now.</p>
+
+    <h4>Q18. Should we wait for the standards to settle?</h4>
+    <p>No. FIPS 203/204/205 are final, <code>X25519MLKEM768</code> is deployed by every major browser and CDN, and OpenSSL 3.5 is an LTS release. Pieces still evolving are PQ certificates in the public Web PKI, composite certificates, and JOSE/COSE algorithm identifiers. Plan for those, but don't block hybrid key exchange on them.</p>
+
+    <h4>Q19. Does HTTP/3 (QUIC) get PQ protection too?</h4>
+    <p>Yes. QUIC uses the TLS 1.3 handshake, so the same groups apply. Chrome and Firefox use <code>X25519MLKEM768</code> over QUIC. The larger ClientHello can span two QUIC Initial packets, so make sure your QUIC server and LB handle multi-packet ClientHellos.</p>
+
+    <h4>Q20. What about databases, message queues and caches (PostgreSQL, MySQL, Kafka, Redis)?</h4>
+    <p>The same rule applies: both server and client libraries must be linked to a PQ-capable TLS library. Servers built against OpenSSL 3.5 (for example on Debian 13 or RHEL 10) offer hybrid automatically, and clients get it from their runtime (Q8). Java-based systems such as Kafka and Elasticsearch need JDK 27 or Bouncy Castle JSSE. Verify with <code>openssl s_client -starttls postgres -groups X25519MLKEM768 -connect db:5432</code> (or <code>-starttls mysql</code>).</p>
 </section>
 
 <!-- ============================================================ takeaways -->
